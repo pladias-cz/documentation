@@ -21,6 +21,8 @@ U verifiable bych asi nedával jen "true". Nevím, přesně, co to znamená. Dal
 
 Pak jsem chtěl napsat, že by se captive = yes přímo vyloučilo, ale pokud bys byl schopen oddělit to barvou, tak by to smysl dávat mohlo. Ovšem standardně do Pladiasu pěstovaný kytky nedáváme. Měly by bejt už zplanělý.
 
+https://www.inaturalist.org/projects/ceska-flora-projekt-ceske-botanicke-spolecnosti/members?order=asc&order_by=login&page=5
+
 U ranku bych nechal všechno, protože předpokládám, že v rámci projektu tam budou jen smysluplný věci a stejně u taxon_ID vy v projektu ČBS měly bejt jen kytky. Aspň si to tak představuju.
 
 Zrovna to pěstování nebo přesnost lokalizace mi přijde, že je k diskusi a dohodě (např. pokud přesnost, tak jaká vzdálenost)
