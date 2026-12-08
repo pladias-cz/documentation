@@ -1,62 +1,231 @@
 ---
 ---
 # iNaturalist interactions
-Since 2026, we do show records exported from iNaturalist project 'Česká flóra: projekt České botanické společnosti' in the Pladias internal app, as a point marker accompanied by a link to the specimen info page.
-Tyto záznamy nejsou plně importovány do Pladias ale pracujeme s nimi obdobně jako s GBIF - zobrazujeme je z naší lokální cache která se cyklicky aktualizuje. Narozdíl od GBIF data jsou ale tyto zahrnuty i do veřejné prezentace pladias.cz. Harvest probíhá přes iNat uživatele krkabol(Petr Novotný) a "OAuth aplikaci" Pladias importer (Jiří Danihelka). Účet krkabol který má práva správce projektu a tedy i přístup ke skrytým souřadnicím uživatelů kteří k tomu projektu udělli souhlas.
 
-Přehled nastavení jednotlivých členů je dostupnný na https://www.inaturalist.org/projects/ceska-flora-projekt-ceske-botanicke-spolecnosti/members?order=asc&order_by=login.
+## What is harvested and why
 
-Frekvence update cache: jednoudenně se načítají nové záznamy přiřazené k projektu ČBS, jednou týdněse provádí kompletní reharvest pro zajištění změn záznamů (změna viditelnosti souřadnice, vyčlenění z projektu, jiné změny).
+Since 2026 the observations of the iNaturalist project
+[Česká flóra: projekt České botanické společnosti](https://www.inaturalist.org/projects/ceska-flora-projekt-ceske-botanicke-spolecnosti)
+(project id `183334`) are shown both in the Pladias internal app, as a
+point marker accompanied by a link to the specimen information page,
+and - unlike the GBIF data - in the public presentation on pladias.cz.
 
-### Filter
-Z filtrů dostupných na https://api.inaturalist.org/v2/docs/#/Observations/get_observations aplikujeme tyto
+The records are **not** imported into the Pladias database proper. They
+are served from a local cache which is refreshed cyclically, exactly as
+the GBIF cache is. The cache is kept in two tables of the `gbif` schema:
 
-- geo=true (has position)
-- acc_below < 500m
-- verifiable = true (have quality grades research or needs_id) vs ?quality_grade
-- project_id = 183334  (=ČBS projekt)
-- licence = [CC0, CC BY, CC-BY NC] in line with https://help.inaturalist.org/en/support/solutions/articles/151000170346
-- captive = false
- 
+- `gbif.inaturalist_records` - one row per iNaturalist observation,
+- `gbif.inaturalist_taxa` - one row per iNaturalist taxon referenced by
+  those observations, holding the taxonomy mapping.
 
-### Harvested data fields
-- id
-- observed_on
-- created_at
-- species_guess
-- quality_grade
-- taxon:(id,name,rank)
-- user:(id,login, fullname)
-- positional_accuracy
-- latitude
-- longitude
-- introduced
-- captive
-- geojson + private_geojson
-- location + private_location
+Both tables keep the raw payload they were built from in their `data`
+(jsonb) column, so nothing that was requested is lost and a field can
+be promoted to a real column later without re-harvesting.
 
-### Taxonomy mapping
-Milan Štech spravuje mapování Pladias - GBIF (with Catalogue of Life used to populate the taxonomic columns), mapování tedy probíhá iNatTaxon->ChecklistBank API->CoLTaxon->náš převodník -> PladiasTaxon  
+The harvesting itself is done by a standalone Python cronjob, the
+*iNaturalist harvestor*
+([`pladias-cz/inaturalist-harvestor`](https://github.com/pladias-cz/inaturalist-harvestor)):
+one Docker image, run twice by cron with a different mode (see
+[Update frequency](#update-frequency)).
 
-https://forum.inaturalist.org/t/where-does-the-inat-gbif-taxonomy-cross-reference-live/35372/5
+## Account and permissions
 
-### Interactions
-Data která jiným procesem importujeme z GBIF zahrnují i záznamy iNaturalist, tyto zároveň neobsahují informaci o tom z kterého projektu pocházejí (mohou být i ve více atp), dochází tak k duplikování informací; u *obscured* záznamů pak i nesrozumitelnosti dvou odlišných lokalit (veřejná via GBIF vs reálná via iNaturalist API). řešení vzájemné interakce těchto dat zatím není implementováno, v budoucnu budeme z GBIF cache mažat všechny záznamy které přicházejí z iNaturalist importu (detekováno přes shodu inaturalist:occurrenceID | gbif:CatalogueNumber + gbif:occurrenceID) 
+The harvest runs as the iNaturalist account **krkabol** (Petr Novotný)
+through the OAuth application **Pladias importer** (Jiří Danihelka).
+krkabol is a curator of the project, which matters for two reasons: it
+makes the project's observations queryable as a whole, and it is what
+gives the harvestor access to the coordinates which iNaturalist hides
+from the public - but only of those observers who granted the project
+curators that access (see [Location visibility](#location-visibility)).
 
-### Presentation
-#### pladias.cz
-např. https://pladias.cz/taxon/distribution/Arnica%20montana
-tři typy zobrazení:
-- základní - zakomponuje se do šedé
-- revize - zakomponuje se do šedé
-- časová - zakomponuje se do současných barev
+The per-member overview of that permission is available on
+[the project's members page](https://www.inaturalist.org/projects/ceska-flora-projekt-ceske-botanicke-spolecnosti/members?order=asc&order_by=login).
 
-nebude se zobrazovat ve výpisu nálezů z daného čtverce (abychom nemuseli řešit privátní/obscured - např. situaci kdy to na iNat změní a ještě se u nás neaktualizovala cache) - je tam jen odkaz na výčet iNaturalist ID která do daného čverce spadají (reálnou souřadnicí)
+## Update frequency
 
-#### pladias.ibot.cas.cz
+| Run | Mode | What it does | Scheduled |
+|---|---|---|---|
+| daily | `daily` | Imports the observations newly assigned to the project, i.e. those created since the newest `created_at` already in the cache, overlapped by 3 days to stay robust against clock skew and interrupted runs. Falls back to a full run when the cache is empty. | once a day |
+| full | `full` | Re-synchronizes the whole project: every observation of the project is read again and rewritten from the current payload, and the records which the run did not see any more are flagged `in_project = false` (they are kept, not deleted). | once a week |
 
-MainMap
-- přidána vrstva se šrafou
+The weekly full run is what keeps the cache honest about *changes*,
+while the daily run only ever catches newly created observations:
 
-DetailMap
-- do výpisu záznamů přidána další tab "ČBS"
+* an observation withdrawn from the project,
+* an observation whose coordinates, identification or geoprivacy
+  changed after it was created,
+* a permission an observer granted or withdrew after the record was
+  harvested.
+
+Note that the removal pass at the end of a full run trusts the harvest
+to have enumerated the whole project, so it is skipped - with a warning
+in the log - when the harvest returned nothing at all, or when it would
+flag more than `MAX_REMOVAL_RATIO` (by default 20 %) of the cached
+observations as gone while the run itself enumerated fewer records than
+that. An incomplete harvest therefore leaves the cache stale rather
+than silently emptying it.
+
+## Which observations are cached
+
+The filters commonly used when exporting from iNaturalist - `geo`,
+`acc_below`, `verifiable` / `quality_grade`, a list of licences,
+`captive` - are **not** applied to the request: every observation of
+the project is cached and the selection is left to the consuming
+application. Of those conditions, only `quality_grade` and
+`positional_accuracy` are available as real columns to select on;
+captivity and licence are not part of the requested field projection at
+all, so a selection based on them would have to be added to the project
+configuration or to the harvestor's projection.
+
+## Harvested fields
+
+The projection requested from the API
+(`clients/inaturalist.py:OBSERVATION_FIELDS`) is deliberately narrow:
+
+```
+id, observed_on, created_at, updated_at, species_guess,
+taxon:(id, name, rank), user:(id, login),
+positional_accuracy, quality_grade,
+location, private_location, geoprivacy, taxon_geoprivacy
+```
+
+
+## Taxonomy mapping
+
+Milan Štech maintains the Pladias <-> GBIF mapping, with the Catalogue
+of Life used to populate the taxonomic columns, so a record is resolved
+along the chain
+
+```
+iNatTaxon -> ChecklistBank -> CoLTaxon -> GBIF/Pladias conversion -> PladiasTaxon
+```
+
+The first step is automated by the harvestor. After each import, every
+taxon still in state `pending` is looked up on ChecklistBank in the
+iNaturalist dataset (`139831`) by its external identifier - the URL
+`https://www.inaturalist.org/taxa/{id}` - and the related usage with
+status `accepted` in the target dataset (`3LR`, Catalogue of Life) is
+stored as `col_id`, `col_name`, `col_rank` with `resolution_status =
+'matched'`. Anything else (no related usage, synonyms only, an unknown
+taxon id) is stored explicitly as `'unmatched'` so it is not retried on
+every single run. The raw ChecklistBank answer is appended to the
+taxon's `data` column.
+
+Where the iNaturalist <-> GBIF cross-reference itself lives is discussed
+[on the iNaturalist forum](https://forum.inaturalist.org/t/where-does-the-inat-gbif-taxonomy-cross-reference-live/35372/5).
+
+## Location visibility
+
+The "location visible" concept is implemented as the boolean column
+`gbif.inaturalist_records.location_visibility` (derived by
+`models.is_location_public()`). It answers a different question than
+"does this row have coordinates?", and the two must not be confused:
+
+| question | answered by |
+|---|---|
+| Did the API let us store usable coordinates? | `latitude` / `longitude` / `geom` being non-`NULL` |
+| May those coordinates be shown publicly? | `location_visibility` |
+
+### Two geoprivacies hide the coordinates
+
+Two independent settings can hide the coordinates of an observation,
+and each of them replaces the real point in the public response either
+with a randomised one (`obscured`, displaced by up to ~10 km) or with
+nothing at all (`private`):
+
+| Value of the geoprivacy | Effect on the public `location` |
+|---|---|
+| `open` (reported as absent) | the real coordinates |
+| `obscured` | randomised coordinates near the real ones |
+| `private` | no coordinates |
+
+Both `geoprivacy` and `taxon_geoprivacy` take exactly these values, and
+both have exactly this effect; the only difference is who sets them.
+The second one is easy to miss: a threatened species is hidden by
+iNaturalist even when its observer wanted to publish the locality, so
+an observation can carry a randomised point while its own `geoprivacy`
+reads `open`. That is visible in `taxon_geoprivacy` only, which is why
+both fields are part of the projection.
+
+### What gets stored
+
+Trusted project curators see the real coordinates of all such records
+in the curator-only `private_location` field of the API response - but
+only for the observers who granted them that access. The harvestor
+stores the coordinates it is allowed to see:
+
+* the public `location` when neither geoprivacy hides anything,
+* the curator-only `private_location` otherwise,
+* **nothing** when the point is hidden and the observer did not grant
+  the curator coordinate access.
+
+It never stores the randomised point: a displaced coordinate would not
+publish the locality, it would only misplace the record.
+
+### The combinations, one by one
+
+"Granted" means the observer let the project curators see the real
+coordinates, i.e. `private_location` is present in the response.
+
+| observer `geoprivacy` | `taxon_geoprivacy` | curator access | coordinates stored | `location_visibility` | public maps | internal maps |
+|---|---|---|---|---|---|---|
+| `open` / absent | `open` / absent | irrelevant | real, from `location` | `true` | shown | shown |
+| `open` / absent | `open` / absent | irrelevant | none - the record carries no geodata | `true` | nothing to show | nothing to show |
+| `open` / absent | `obscured` / `private` | granted | real, from `private_location` | `false` | hidden | shown |
+| `open` / absent | `obscured` / `private` | not granted | none - the randomised point is discarded | `false` | hidden | no location |
+| `obscured` | any | granted | real, from `private_location` | `false` | hidden | shown |
+| `obscured` | any | not granted | none - the randomised point is discarded | `false` | hidden | no location |
+| `private` | any | granted | real, from `private_location` | `false` | hidden | shown |
+| `private` | any | not granted | none | `false` | hidden | no location |
+
+In other words, `location_visibility` is `true` only when neither
+geoprivacy hides the point, i.e. when the coordinates the row stores
+are precisely the coordinates the observation publishes itself.
+
+## Interaction with the GBIF data
+
+The GBIF cache imported by a separate process contains iNaturalist
+observations as well. Those records carry no information about which
+project they came from (one observation may even sit in several
+projects), so the same finding is presented twice now - and, for obscured
+records, twice as two different and mutually contradictory localities:
+the randomised one published via GBIF and the real one obtained through
+the iNaturalist API (but we exclude high GPS uncertainty GBIF records).
+
+The interaction of these two data sources is not implemented yet. The
+plan is to drop from the GBIF cache every record which the iNaturalist
+import also delivers, detected by
+`inaturalist:occurrenceID` matching `gbif:catalogNumber` +
+`gbif:occurrenceID`.
+
+## Presentation
+
+### pladias.cz
+
+Three rendering modes:
+
+* **basic** - merged into the grey background records,
+* **revision** - merged into the grey background records,
+* **temporal** - merged into the colours of the current period.
+
+They are deliberately **not** listed among the records of a grid
+square, to avoid having to reason about private vs obscured coordinates
+- e.g. about a record whose visibility has just changed on iNaturalist
+  while our cache has not caught up. In that context the square only links
+  to the list of iNaturalist ids which fall into it by their real
+  coordinate.
+
+### pladias.ibot.cas.cz
+
+* **MainMap** - a new hatched-symbols layer.
+* **DetailMap** - an additional "ČBS" tab in the list of records.
+
+## Caveats
+
+* The cache lags behind iNaturalist by up to a day for new records and
+  up to a week for changes to existing ones, including withdrawn
+  permissions; only `location_visibility` combined with the coordinate
+  columns tells what may be shown, and even that reflects the state at
+  harvest time.
+* Records of one finding may appear twice, once from this cache and
+  once from GBIF (see above).
