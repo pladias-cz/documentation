@@ -28,7 +28,7 @@ The harvesting itself is done by a standalone Python cronjob, the
 one Docker image, run twice by cron with a different mode (see
 [Update frequency](#update-frequency)).
 
-## Account and permissions
+### Account and permissions
 
 The harvest runs as the iNaturalist account **krkabol** (Petr Novotný)
 through the OAuth application **Pladias importer** (Jiří Danihelka).
@@ -41,7 +41,7 @@ curators that access (see [Location visibility](#location-visibility)).
 The per-member overview of that permission is available on
 [the project's members page](https://www.inaturalist.org/projects/ceska-flora-projekt-ceske-botanicke-spolecnosti/members?order=asc&order_by=login).
 
-## Update frequency
+### Update frequency
 
 | Run | Mode | What it does | Scheduled |
 |---|---|---|---|
@@ -65,7 +65,7 @@ observations as gone while the run itself enumerated fewer records than
 that. An incomplete harvest therefore leaves the cache stale rather
 than silently emptying it.
 
-## Which observations are cached
+### Which observations are cached
 
 The filters commonly used when exporting from iNaturalist - `geo`,
 `acc_below`, `verifiable` / `quality_grade`, a list of licences,
@@ -77,7 +77,7 @@ captivity and licence are not part of the requested field projection at
 all, so a selection based on them would have to be added to the project
 configuration or to the harvestor's projection.
 
-## Harvested fields
+### Harvested fields
 
 The projection requested from the API
 (`clients/inaturalist.py:OBSERVATION_FIELDS`) is deliberately narrow:

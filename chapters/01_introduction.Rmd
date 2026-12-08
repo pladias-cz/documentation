@@ -8,11 +8,12 @@
 * 2019 new instance for nonvascular plants of the Czech Republic [DaLiBor](https://dalibor.ibot.cas.cz) 
 * 2021 new instance for vegetation traits (having no occurrence data included) [CEVS](https://cevs.ibot.cas.cz)
 * 2024 new instance for vascular plants of the Slovakia [Pladias.sk](https://pladias.sav.sk/)
+* 2026 upgrade technology stack, v2 https://github.com/pladias-cz/pladias
 
 **Technology stack**
 
 * PostgreSQL + PostGIS + PostgREST
-* Java with Play! Framework
+* Java with Play! Framework + React
 * Geoserver
 
 **Misc**
